@@ -21,11 +21,17 @@ Everything runs on-device with Core ML and SoundAnalysis.
 │   ├── Coughly.xcodeproj
 │   ├── Coughly_Info.plist
 │   └── Coughly/
-│       ├── App/                 # App entry point & root view
-│       ├── Views/               # SwiftUI screens
+│       ├── App/                 # App entry point & root view (onboarding → home)
+│       ├── Views/
+│       │   ├── Onboarding/      # Welcome, sleep/wake time, setup tips
+│       │   ├── Home/            # Summary screen, weekly chart, recommendation
+│       │   ├── Session/         # Live monitoring screen & nightly result
+│       │   ├── Analytics/       # Daily analytics & cough recordings
+│       │   ├── Settings/        # Schedule & about
+│       │   └── Components/      # Shared UI pieces
 │       ├── ViewModels/          # Sleep session state & pipeline wiring
-│       ├── Services/            # Audio recording, detection, classification, analysis, storage
-│       ├── Models/              # Data models (CoughEvent, NightSummary)
+│       ├── Services/            # Audio recording, detection, classification, analysis, storage, reminders
+│       ├── Models/              # CoughEvent, NightSummary, WeeklyCoughStats, AppSettings
 │       └── Resources/
 │           ├── Assets.xcassets
 │           └── ML/              # Core ML models used by the app
@@ -52,6 +58,9 @@ open ios/Coughly.xcodeproj
 ```
 
 Choose your own Development Team in *Signing & Capabilities* before running on a device.
+
+Illustrations are loaded from `Assets.xcassets` by name. Until they are added, an SF Symbol placeholder is shown:
+`OnboardingWelcome`, `OnboardingKeepClose`, `OnboardingPluggedIn`, `HomeEmpty`, `HomeHealthy`, `HomeSick`.
 
 ### ML notebooks
 
