@@ -1,0 +1,42 @@
+{
+  "seed": 42,
+  "cough_detected_min": 0.8,
+  "cough_status": {
+    "test": {
+      "healthy": 1520,
+      "symptomatic": 403
+    },
+    "train": {
+      "healthy": 7092,
+      "symptomatic": 1878
+    },
+    "val": {
+      "healthy": 1520,
+      "symptomatic": 402
+    }
+  },
+  "cough_detection": {
+    "test": {
+      "cough": 2521,
+      "non_cough": 2993
+    },
+    "train": {
+      "cough": 11559,
+      "non_cough": 12942
+    },
+    "val": {
+      "cough": 2231,
+      "non_cough": 1546
+    }
+  },
+  "cough_detection_by_source": {
+    "coughvid": {
+      "cough": 12815,
+      "non_cough": 0
+    },
+    "vocalsound": {
+      "cough": 3496,
+      "non_cough": 17481
+    }
+  }
+}

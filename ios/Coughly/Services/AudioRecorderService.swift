@@ -374,11 +374,14 @@ class AudioRecorderService: NSObject, ObservableObject {
     }
     
     // MARK: - Start Cough Recording
-    func startCoughRecording(samples: [Float], timestamp: Date) {
+    /// - Returns: `false` kalau masih ada rekaman batuk lain yang sedang
+    ///   menunggu post-roll (batuk baru ini ikut terekam di sana).
+    @discardableResult
+    func startCoughRecording(samples: [Float], timestamp: Date) -> Bool {
         
         if pendingCoughSamples != nil {
             print("⏭️ Cough detection diabaikan — recording sebelumnya masih berlangsung")
-            return
+            return false
         }
         
         let preRollSamples = Int(
@@ -423,6 +426,7 @@ class AudioRecorderService: NSObject, ObservableObject {
         print(
             "   Waiting post-roll: \(String(format: "%.2f", postRollDuration))s"
         )
+        return true
     }
     
     // MARK: - Process Audio Post-Roll

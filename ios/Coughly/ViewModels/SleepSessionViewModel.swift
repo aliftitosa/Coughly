@@ -25,12 +25,19 @@ class SleepSessionViewModel: ObservableObject {
     @Published var showSummary      = false
     
     // MARK: - Pending State
-    private var pendingAudioURL   : URL?
-    private var pendingTimestamp  : Date?
-    private var pendingDuration   : Double?
-    private var pendingLabel      : CoughLabel?
-    private var pendingConfidence : Float?
-    private var sessionStartDate  : Date?
+    // Rekaman & klasifikasi selesai di waktu berbeda. Keduanya disimpan
+    // per timestamp batuk, lalu dipasangkan saat dua-duanya sudah ada.
+    private struct PendingRecording {
+        let url      : URL
+        let duration : Double
+    }
+    private struct PendingClassification {
+        let label      : CoughLabel
+        let confidence : Float
+    }
+    private var pendingRecordings      : [Date: PendingRecording]      = [:]
+    private var pendingClassifications : [Date: PendingClassification] = [:]
+    private var sessionStartDate       : Date?
     
     // MARK: - Init
     init() {
@@ -62,10 +69,13 @@ class SleepSessionViewModel: ObservableObject {
             guard let self else { return }
             print("✅ Cough confirmed by detector!")
 
-            self.recorderService.startCoughRecording(
+            // Kalau recorder masih sibuk dengan batuk sebelumnya, batuk ini
+            // sudah ikut terekam di sana → jangan buat event terpisah.
+            let accepted = self.recorderService.startCoughRecording(
                 samples: samples,
                 timestamp: timestamp
             )
+            guard accepted else { return }
             
             self.classifierService.classify(samples: samples, timestamp: timestamp)
         }
@@ -73,40 +83,40 @@ class SleepSessionViewModel: ObservableObject {
         // 4a. Recording selesai → simpan URL, coba finalize
         recorderService.onCoughRecordingReady = { [weak self] audioURL, timestamp, duration in
             guard let self else { return }
-            self.pendingAudioURL  = audioURL
-            self.pendingTimestamp = timestamp
-            self.pendingDuration  = duration
-            self.finalizeCoughEventIfReady()
+            self.pendingRecordings[timestamp] = PendingRecording(url: audioURL, duration: duration)
+            self.finalizeCoughEventIfReady(for: timestamp)
         }
         
         // 4b. Klasifikasi selesai → simpan label, coba finalize
-        classifierService.onClassificationResult = { [weak self] label, confidence, _ in
+        classifierService.onClassificationResult = { [weak self] label, confidence, timestamp in
             guard let self else { return }
-            self.pendingLabel      = label
-            self.pendingConfidence = confidence
-            self.finalizeCoughEventIfReady()
+            self.pendingClassifications[timestamp] = PendingClassification(label: label, confidence: confidence)
+            self.finalizeCoughEventIfReady(for: timestamp)
         }
     }
         
     
     // MARK: - Finalize Cough Event
     // Dipanggil dari dua callback — hanya jalan kalau keduanya sudah siap
-    private func finalizeCoughEventIfReady() {
+    private func finalizeCoughEventIfReady(for timestamp: Date) {
         guard
-            let audioURL   = pendingAudioURL,
-            let timestamp  = pendingTimestamp,
-            let duration   = pendingDuration,
-            let label      = pendingLabel,
-            let confidence = pendingConfidence
+            let recording      = pendingRecordings[timestamp],
+            let classification = pendingClassifications[timestamp]
         else { return }
+        
+        pendingRecordings[timestamp]      = nil
+        pendingClassifications[timestamp] = nil
+        
+        let label      = classification.label
+        let confidence = classification.confidence
         
         // Buat CoughEvent (session) lalu simpan permanen ke CoughStore
         let event = analysisService.addCoughEvent(
             label      : label,
             confidence : confidence,
             timestamp  : timestamp,
-            audioURL   : audioURL,
-            duration   : duration
+            audioURL   : recording.url,
+            duration   : recording.duration
         )
         coughStore?.add(event)
         
@@ -114,13 +124,6 @@ class SleepSessionViewModel: ObservableObject {
         latestCoughEvent = currentSummary?.coughEvents.last
         
         print("✅ CoughEvent finalized — \(label.displayName) (\(String(format: "%.0f%%", confidence * 100)))")
-        
-        // Reset pending state
-        pendingAudioURL   = nil
-        pendingTimestamp  = nil
-        pendingDuration   = nil
-        pendingLabel      = nil
-        pendingConfidence = nil
     }
     
     // MARK: - Session Control
@@ -139,11 +142,8 @@ class SleepSessionViewModel: ObservableObject {
                 self.currentSummary   = nil
                 self.recommendation   = nil
                 self.latestCoughEvent = nil
-                self.pendingAudioURL  = nil
-                self.pendingTimestamp = nil
-                self.pendingDuration   = nil
-                self.pendingLabel     = nil
-                self.pendingConfidence = nil
+                self.pendingRecordings.removeAll()
+                self.pendingClassifications.removeAll()
                 self.sessionStartDate = Date()
                 
                 try self.recorderService.startSession()
