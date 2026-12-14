@@ -38,12 +38,7 @@ class AudioRecorderService: NSObject, ObservableObject {
     private(set) var actualFormat: AVAudioFormat?
     
     // Folder penyimpanan segmen batuk
-    private let segmentsDir: URL = {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir  = docs.appendingPathComponent("cough_segments")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
+    private let segmentsDir: URL = AudioStorage.segmentsDirectory
     
     @Published var isRecording  = false
     @Published var coughEvents  : [CoughEvent] = []
@@ -113,9 +108,8 @@ class AudioRecorderService: NSObject, ObservableObject {
     }
     
     
-    // MARK: - Start Session
-    func startSession() throws {
-        
+    // MARK: - Audio Session
+    private func configureAudioSession() throws {
         try recordingSession.setCategory(
             .record,
             mode       : .measurement,
@@ -124,6 +118,12 @@ class AudioRecorderService: NSObject, ObservableObject {
         try recordingSession.setPreferredSampleRate(sampleRate)  // paksa 16kHz dari awal
         try recordingSession.setPreferredIOBufferDuration(0.02)  // 20ms buffer — balance antara latency & daya
         try recordingSession.setActive(true)
+    }
+    
+    // MARK: - Start Session
+    func startSession() throws {
+        
+        try configureAudioSession()
         
         sessionStartTime = Date()
         isRecording      = true
@@ -134,7 +134,17 @@ class AudioRecorderService: NSObject, ObservableObject {
         pendingCoughTimestamp = nil
         pendingPostRollSamples = 0
         
-        // Mulai duty cycle
+        // Engine jalan terus selama sesi (wajib supaya iOS tidak
+        // men-suspend app saat layar terkunci). Duty cycle hanya
+        // mengatur kapan sampel dikirim ke model.
+        addSessionObservers()
+        do {
+            try installTapAndStartEngine()
+        } catch {
+            removeSessionObservers()
+            isRecording = false
+            throw error
+        }
         startRecordingCycle()
         print("✅ Session dimulai: \(sessionStartTime!)")
         print("🎯 Model input chunk: \(modelChunkDuration)s")
@@ -142,11 +152,14 @@ class AudioRecorderService: NSObject, ObservableObject {
     }
     
     // MARK: - Duty Cycle
+    // Mic & engine TIDAK dimatikan saat pause: kalau engine berhenti
+    // di background, iOS men-suspend app dan Timer tidak pernah jalan lagi.
+    // Yang dihemat adalah proses AED + model selama fase pause.
     private func startRecordingCycle() {
         guard isRecording else { return }
         
-        // Fase record
-        try? startAudioEngine()
+        // Fase record: sampel dikirim ke model
+        isPaused = false
         
         // Setelah recordDuration, masuk fase pause
         dutyCycleTimer = Timer.scheduledTimer(
@@ -154,7 +167,7 @@ class AudioRecorderService: NSObject, ObservableObject {
             repeats         : false
         ) { [weak self] _ in
             guard let self else { return }
-            self.pauseAudioEngine()
+            self.isPaused = true
             
             // Setelah pauseDuration, record lagi
             self.dutyCycleTimer = Timer.scheduledTimer(
@@ -167,8 +180,9 @@ class AudioRecorderService: NSObject, ObservableObject {
     }
     
     // MARK: - Start Audio Engine
-    private func startAudioEngine() throws {
+    private func installTapAndStartEngine() throws {
         let inputNode   = audioEngine.inputNode
+        inputNode.removeTap(onBus: 0)  // aman dipanggil ulang saat restart
         let inputFormat = inputNode.outputFormat(forBus: 0)
         //        let bufferSize  = AVAudioFrameCount(sampleRate)  // 1 detik per chunk
         actualFormat    = inputFormat
@@ -198,6 +212,15 @@ class AudioRecorderService: NSObject, ObservableObject {
                 self.audioHistory.removeFirst(
                     self.audioHistory.count - maxHistorySamples
                 )
+            }
+            
+            // Fase pause duty cycle: jangan kirim ke model.
+            // Buffer dibersihkan di thread audio ini supaya tidak race.
+            if self.isPaused {
+                if !self.modelChunkBuffer.isEmpty {
+                    self.modelChunkBuffer.removeAll(keepingCapacity: true)
+                }
+                return
             }
             
             // ====================================================
@@ -241,22 +264,96 @@ class AudioRecorderService: NSObject, ObservableObject {
         }
         
         if !audioEngine.isRunning {
+            audioEngine.prepare()
             try audioEngine.start()
         }
-        isPaused = false
     }
     
-    private func pauseAudioEngine() {
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.pause()
-        modelChunkBuffer.removeAll(keepingCapacity: true)
-        isPaused = true
+    private func restartEngineIfNeeded(reason: String) {
+        guard isRecording else { return }
+        do {
+            try recordingSession.setActive(true)
+            try installTapAndStartEngine()
+            print("🔁 Audio engine restarted (\(reason))")
+        } catch {
+            print("❌ Gagal restart audio engine (\(reason)): \(error)")
+        }
+    }
+    
+    // MARK: - Interruptions & Route Changes
+    // Telepon masuk, alarm, Siri, atau headphone dicabut bisa menghentikan
+    // engine. Untuk sleep tracking, rekaman selalu dicoba dilanjutkan.
+    private func addSessionObservers() {
+        let center = NotificationCenter.default
+        center.addObserver(
+            self,
+            selector: #selector(handleInterruption(_:)),
+            name    : AVAudioSession.interruptionNotification,
+            object  : recordingSession
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleEngineConfigurationChange(_:)),
+            name    : .AVAudioEngineConfigurationChange,
+            object  : nil
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleMediaServicesReset(_:)),
+            name    : AVAudioSession.mediaServicesWereResetNotification,
+            object  : recordingSession
+        )
+    }
+    
+    private func removeSessionObservers() {
+        NotificationCenter.default.removeObserver(self)
+    }
+    
+    @objc nonisolated private func handleInterruption(_ notification: Notification) {
+        guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type    = AVAudioSession.InterruptionType(rawValue: rawType)
+        else { return }
+        
+        DispatchQueue.main.async {
+            switch type {
+            case .began:
+                print("⏸️ Audio interrupted (telepon / alarm / Siri)")
+            case .ended:
+                // Sengaja tidak cek .shouldResume: sesi tidur harus lanjut.
+                self.restartEngineIfNeeded(reason: "interruption ended")
+            @unknown default:
+                break
+            }
+        }
+    }
+    
+    @objc nonisolated private func handleEngineConfigurationChange(_ notification: Notification) {
+        DispatchQueue.main.async {
+            self.restartEngineIfNeeded(reason: "configuration change")
+        }
+    }
+    
+    @objc nonisolated private func handleMediaServicesReset(_ notification: Notification) {
+        DispatchQueue.main.async {
+            guard self.isRecording else { return }
+            // Semua objek audio lama sudah tidak valid → buat ulang.
+            self.audioEngine = AVAudioEngine()
+            do {
+                try self.configureAudioSession()
+                try self.installTapAndStartEngine()
+                print("🔁 Audio stack dibuat ulang (media services reset)")
+            } catch {
+                print("❌ Gagal pulih dari media services reset: \(error)")
+            }
+        }
     }
     
     // MARK: - Stop Session
     func stopSession() -> NightSummary {
+        removeSessionObservers()
         dutyCycleTimer?.invalidate()
         dutyCycleTimer = nil
+        isPaused = false
         audioEngine.inputNode.removeTap(onBus: 0)
         audioEngine.stop()
         
