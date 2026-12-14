@@ -1,0 +1,74 @@
+# ================================
+# macOS
+# ================================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# ================================
+# Xcode
+# ================================
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+DerivedData/
+build/
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+timeline.xctimeline
+playground.xcworkspace
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# CocoaPods / Carthage / fastlane
+Pods/
+Carthage/Build/
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/**/*.png
+fastlane/test_output
+
+# ================================
+# Python / Jupyter
+# ================================
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.gradio/
+.env
+
+# ================================
+# Data (too large for git; see data/README.md)
+# ================================
+data/**
+!data/
+!data/README.md
+
+# ================================
+# Trained weights & Create ML projects (see ml/models/README.md)
+# The small .mlmodel files used by the app (ios/Coughly/Resources/ML) stay tracked.
+# ================================
+ml/models/**
+!ml/models/
+!ml/models/README.md
+ml/createml/
+*.pth
+*.pt
+*.h5
+*.keras
+*.mlpackage/
+*.npy
+
+# ================================
+# Local archive (backups, duplicates, unrelated files)
+# ================================
+_archive/
