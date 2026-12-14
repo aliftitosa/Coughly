@@ -3,116 +3,76 @@ import Accelerate
 
 class AEDService {
     
-    // MARK: - Power Configuration (tunable)
-    // Record/pause duration di-tune dari AudioRecorderService
-    // AED sendiri hanya aktif saat ada suara (sudah difilter VAD)
-    
-    // Minimum durasi suara untuk dianggap batuk (detik)
+    // MARK: - Configuration (tunable)
+    // Durasi suara yang masuk akal untuk satu batuk (detik)
     private let minCoughDuration : Double = 0.15
-    // Maximum durasi suara untuk dianggap batuk (detik)
     private let maxCoughDuration : Double = 1.50
-    // Padding sebelum & sesudah segmen batuk (detik)
-    private let prePadding       : Double = 0.10
+    // Sedikit audio setelah batuk berhenti
     private let postPadding      : Double = 0.20
-    // RMS threshold untuk deteksi onset batuk
-    // Lebih tinggi dari VAD threshold di AudioRecorderService
-    // karena AED butuh lebih selektif
+    // RMS threshold untuk onset batuk (lebih selektif dari VAD di recorder)
     private let aedThreshold     : Float  = 0.010
     private let sampleRate       : Double = 16000
     private let frameLength      : Int    = 512
     private let hopLength        : Int    = 256
     
-    // Buffer akumulasi antar chunk
-    private var rollingBuffer    : [Float] = []
+    // Event untuk recording & classifier (CoughClassifier window = 2 s)
+    private let eventSeconds          : Double = 2.0
+    // Jendela untuk detector (CoughDetection window = 4 s).
+    // WAJIB audio asli penuh: zero-padding menurunkan specificity detector
+    // (lihat ml/notebooks/05-evaluation/01_baseline_createml.ipynb).
+    private let detectorWindowSeconds : Double = 4.0
     
-    // Callback saat batuk terdeteksi
-    // Mengembalikan samples segmen batuk + timestamp
-    var onCoughDetected: (([Float], Date) -> Void)?
+    // Buffer akumulasi antar chunk
+    private var rollingBuffer: [Float] = []
+    
+    /// (event 2 s untuk recorder & classifier, jendela 4 s untuk detector, timestamp)
+    var onCoughDetected: (([Float], [Float], Date) -> Void)?
     
     // MARK: - Process Audio Chunk
     // Dipanggil dari AudioRecorderService tiap chunk yang lolos VAD
     func process(samples: [Float], timestamp: Date) {
         rollingBuffer.append(contentsOf: samples)
         
-        // Kita butuh minimal 2 detik audio asli
-        // agar event 2 detik tidak perlu diisi silence.
-        let minimumBufferSamples = Int(sampleRate * 2.0)
+        let windowSamples = Int(sampleRate * detectorWindowSeconds)
+        let eventSamples  = Int(sampleRate * eventSeconds)
         
-        guard rollingBuffer.count >= minimumBufferSamples else {
-            return
-        }
+        // Tunggu sampai ada 4 detik audio asli, supaya jendela detector
+        // tidak pernah perlu ditambal nol.
+        guard rollingBuffer.count >= windowSamples else { return }
         
-        let segments = detectSegments(in: rollingBuffer)
+        // Hanya segmen yang berakhir di audio BARU yang diproses.
+        // Segmen di history sudah diproses di panggilan sebelumnya,
+        // jadi batuk yang sama tidak dikirim dua kali.
+        let newAudioStart = rollingBuffer.count - samples.count
+        let segments = detectSegments(in: rollingBuffer).filter { $0.end > newAudioStart }
         
-        print(
-            "🔍 AED: \(segments.count) segmen ditemukan"
-        )
+        print("🔍 AED: \(segments.count) segmen baru")
         
         for segment in segments {
-            
-            // Posisi akhir event:
-            // sedikit setelah cough berhenti.
             let eventEnd = min(
                 rollingBuffer.count,
                 segment.end + Int(postPadding * sampleRate)
             )
+            let event          = window(endingAt: eventEnd, length: eventSamples)
+            let detectorWindow = window(endingAt: eventEnd, length: windowSamples)
             
-            // Event SELALU 2 detik.
-            let eventDurationSamples = Int(
-                2.0 * sampleRate
-            )
-            
-            let eventStart = max(
-                0,
-                eventEnd - eventDurationSamples
-            )
-            
-            var eventSamples = Array(
-                rollingBuffer[eventStart..<eventEnd]
-            )
-            
-            // Safety:
-            // kalau ternyata masih kurang dari 2 detik,
-            // tambahkan silence di AWAL, bukan di tengah.
-            if eventSamples.count < eventDurationSamples {
-                
-                let missing =
-                eventDurationSamples - eventSamples.count
-                
-                eventSamples.insert(
-                    contentsOf: [Float](
-                        repeating: 0,
-                        count: missing
-                    ),
-                    at: 0
-                )
-            }
-            
-            print(
-                "🦠 AED event: \(eventSamples.count) samples"
-            )
-            
-            print(
-                "🦠 AED event duration: \(String(format: "%.2f", Double(eventSamples.count) / sampleRate))s"
-            )
-            
-            onCoughDetected?(
-                eventSamples,
-                timestamp
-            )
+            onCoughDetected?(event, detectorWindow, timestamp)
         }
         
-        // Simpan cukup banyak history untuk mendukung
-        // event 2 detik berikutnya.
-        let keepSamples = Int(
-            sampleRate * 2.5
-        )
-        
+        // Simpan history secukupnya untuk jendela detector berikutnya
+        let keepSamples = windowSamples + Int(sampleRate * 0.5)
         if rollingBuffer.count > keepSamples {
-            rollingBuffer = Array(
-                rollingBuffer.suffix(keepSamples)
-            )
+            rollingBuffer.removeFirst(rollingBuffer.count - keepSamples)
         }
+    }
+    
+    /// Ambil `length` sampel yang berakhir di `end`.
+    /// Kalau terlalu dekat awal buffer, jendela digeser ke kanan:
+    /// tetap audio asli, tanpa nol.
+    private func window(endingAt end: Int, length: Int) -> [Float] {
+        let start = max(0, end - length)
+        let stop  = min(rollingBuffer.count, start + length)
+        return Array(rollingBuffer[start..<stop])
     }
     
     // MARK: - Segment Detection

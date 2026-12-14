@@ -58,10 +58,9 @@ class SleepSessionViewModel: ObservableObject {
         }
         
         // 2. AEDService → CoughDetectorService
-        aedService.onCoughDetected = { [weak self] samples, timestamp in
+        aedService.onCoughDetected = { [weak self] event, detectorWindow, timestamp in
             guard let self else { return }
-                
-            self.detectorService.detect(samples: samples, timestamp: timestamp)
+            self.detectorService.detect(window: detectorWindow, event: event, timestamp: timestamp)
         }
         
         // 3. CoughDetectorService → ClassifierService

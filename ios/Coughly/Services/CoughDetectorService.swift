@@ -29,30 +29,6 @@ final class CoughDetectorService: NSObject {
         loadModel()
     }
     
-    //    let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(samples.count))!
-    //    func inputBuffer;.frameLength = AVAudioFrameCount(samples.count)
-    //    samples.withUnsafeBufferPointer {
-    //        inputBuffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count)
-    //    }
-    //
-    //    let outputFrameCapacity = AVAudioFrameCount(Double(samples.count) * 16000 / 48000)
-    //    let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputFrameCapacity)!
-    //
-    //    var error: NSError?
-    //    func converter;.convert(to: outputBuffer, error: &error) { _, outStatus in
-    //        outStatus.pointee = .haveData
-    //        return inputBuffer
-    //    }
-    //
-    //    if; let err = error {
-    //        print("❌ Resample error: \(err)")
-    //        return samples
-    //    }
-    //
-    //        let frameLength = Int(outputBuffer.frameLength)
-    //        return Array(UnsafeBufferPointer(start: outputBuffer.floatChannelData![0], count: frameLength))
-    //        }
-    
     
     // MARK: - Load Model
     private func loadModel() {
@@ -77,185 +53,82 @@ final class CoughDetectorService: NSObject {
     }
     
     // MARK: - Detect
-    func detect(
-        samples: [Float],
-        timestamp: Date
-    ) {
-        print("🔍 detect() dipanggil: \(samples.count) samples")
+    // MARK: - Detect
+    /// - Parameters:
+    ///   - window: tepat 4 s audio asli untuk model (tanpa zero-padding)
+    ///   - event:  2 s audio di sekitar batuk, diteruskan ke recorder & classifier
+    func detect(window: [Float], event: [Float], timestamp: Date) {
         
         guard request != nil else {
             print("❌ Request nil! Model tidak ter-load")
             return
         }
         
-        let capturedSamples = samples
+        // CoughDetection dilatih dengan jendela 4 detik = 64,000 samples.
+        // Input yang tidak pas ditolak, bukan ditambal nol (lihat AEDService).
+        let detectionWindowSamples = 64_000
+        guard window.count == detectionWindowSamples else {
+            print("⚠️ Detector window \(window.count) samples, expected \(detectionWindowSamples). Skipped.")
+            return
+        }
+        
+        let capturedWindow    = window
+        let capturedEvent     = event
         let capturedTimestamp = timestamp
-        let callback = self.onCoughConfirmed
+        let callback          = self.onCoughConfirmed
         
         analysisQueue.async { [weak self] in
-            guard let self = self else { return }
-            
-            // Audio yang masuk ke sini dipertahankan AS-IS.
-            // Tidak ada resampling / normalization / perubahan pitch.
-            let originalSamples = capturedSamples
-            
-            print("🎧 Detector input: \(originalSamples.count) samples")
-            
-            let originalDuration =
-            Double(originalSamples.count) / 16000.0
-            
-            print(
-                "🎧 Detector duration: \(String(format: "%.2f", originalDuration))s"
-            )
-            
-            // =========================================================
-            // INPUT KE MODEL COUGH DETECTION
-            // Create ML window = 4 detik
-            // 16,000 Hz × 4 = 64,000 samples
-            // =========================================================
-            
-            let detectionWindowSamples = 64_000
-            
-            var modelSamples = originalSamples
-            
-            if modelSamples.count < detectionWindowSamples {
-                let paddingCount =
-                detectionWindowSamples - modelSamples.count
-                
-                modelSamples.append(
-                    contentsOf: [Float](
-                        repeating: 0,
-                        count: paddingCount
-                    )
-                )
-                
-            } else if modelSamples.count > detectionWindowSamples {
-                modelSamples = Array(
-                    modelSamples.prefix(detectionWindowSamples)
-                )
-            }
-            
-            print(
-                "📤 Cough Detection input: \(modelSamples.count) samples"
-            )
-            
-            print(
-                "📤 Cough Detection duration: \(String(format: "%.2f", Double(modelSamples.count) / 16000.0))s"
-            )
-            
-            // =========================================================
-            // FLOAT ARRAY → PCM BUFFER
-            // =========================================================
+            guard let self else { return }
             
             guard let buffer = self.floatsToPCMBuffer(
-                modelSamples,
+                capturedWindow,
                 format: self.format16k
             ) else {
                 print("❌ Buffer Cough Detection nil")
                 return
             }
             
-            // =========================================================
-            // BUFFER → TEMP WAV
-            // =========================================================
-            
+            // Buffer → temp WAV (SNAudioFileAnalyzer butuh file)
             let tempURL = FileManager.default
                 .temporaryDirectory
-                .appendingPathComponent(
-                    "detect_\(UUID().uuidString).wav"
-                )
+                .appendingPathComponent("detect_\(UUID().uuidString).wav")
+            
+            defer { try? FileManager.default.removeItem(at: tempURL) }
             
             do {
                 let writeFile = try AVAudioFile(
                     forWriting: tempURL,
                     settings: self.format16k.settings
                 )
-                
                 try writeFile.write(from: buffer)
-                
             } catch {
                 print("❌ File write error: \(error)")
                 return
             }
             
-            // =========================================================
-            // SOUND ANALYSIS
-            // =========================================================
-            
             do {
-                let analyzer = try SNAudioFileAnalyzer(
-                    url: tempURL
-                )
+                let analyzer = try SNAudioFileAnalyzer(url: tempURL)
                 
-                let observer = CoughDetectorObserver(
-                    threshold: self.threshold
-                ) {
+                let observer = CoughDetectorObserver(threshold: self.threshold) {
                     DispatchQueue.main.async {
-                        
-                        print("✅ Cough confirmed!")
-                        
-                        // PENTING:
-                        // originalSamples adalah audio ASLI yang masuk
-                        // ke detector.
-                        //
-                        // Jangan membuat ulang 32,000 samples di sini.
-                        // Jangan padding silence di sini.
-                        //
-                        // Audio ini langsung diteruskan ke pipeline
-                        // recording + classifier.
-                        
-                        print(
-                            "🎯 Event audio: \(originalSamples.count) samples"
-                        )
-                        
-                        print(
-                            "🎯 Event duration: \(String(format: "%.2f", Double(originalSamples.count) / 16000.0))s"
-                        )
-                        
-                        callback?(
-                            originalSamples,
-                            capturedTimestamp
-                        )
+                        print("✅ Cough confirmed! Forwarding \(capturedEvent.count) event samples")
+                        // Recorder & classifier menerima event 2 s, bukan jendela 4 s
+                        callback?(capturedEvent, capturedTimestamp)
                     }
                 }
                 
-                self.activeObserver = observer
-                
                 guard let request = self.request else {
                     print("❌ Request hilang sebelum analyze")
-                    
-                    self.activeObserver = nil
-                    
-                    try? FileManager.default.removeItem(
-                        at: tempURL
-                    )
-                    
                     return
                 }
                 
-                try analyzer.add(
-                    request,
-                    withObserver: observer
-                )
-                
+                self.activeObserver = observer
+                try analyzer.add(request, withObserver: observer)
                 analyzer.analyze()
-                
-                print("✅ analyzer.analyze() selesai")
-                
                 self.activeObserver = nil
                 
-                try? FileManager.default.removeItem(
-                    at: tempURL
-                )
-                
             } catch {
-                print(
-                    "❌ CoughDetector analyze error: \(error)"
-                )
-                
-                try? FileManager.default.removeItem(
-                    at: tempURL
-                )
+                print("❌ CoughDetector analyze error: \(error)")
             }
         }
     }
