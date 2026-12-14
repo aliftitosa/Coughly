@@ -1,0 +1,93 @@
+{
+  "split": "val",
+  "protocol": "app-style input; items seen in old training excluded",
+  "results": {
+    "CoughDetection": {
+      "n": 1439,
+      "positives": 1094,
+      "threshold": 0.6,
+      "roc_auc": 0.9436266327530931,
+      "pr_auc": 0.9802290407868239,
+      "precision": 0.7847919655667145,
+      "recall": 1.0,
+      "specificity": 0.13043478260869565,
+      "f1": 0.8794212218649519,
+      "balanced_accuracy": 0.5652173913043478,
+      "confusion": {
+        "tn": 45,
+        "fp": 300,
+        "fn": 0,
+        "tp": 1094
+      }
+    },
+    "CoughClassifier": {
+      "n": 1705,
+      "positives": 337,
+      "threshold": 0.4,
+      "roc_auc": 0.5567355579849724,
+      "pr_auc": 0.22444390015875826,
+      "precision": 0.2170481452249408,
+      "recall": 0.8160237388724035,
+      "specificity": 0.27485380116959063,
+      "f1": 0.3428927680798005,
+      "balanced_accuracy": 0.545438770020997,
+      "confusion": {
+        "tn": 376,
+        "fp": 992,
+        "fn": 62,
+        "tp": 275
+      }
+    }
+  },
+  "detector_breakdown": [
+    {
+      "label": "cough",
+      "source": "coughvid",
+      "vocal_type": "cough",
+      "n": 785,
+      "predicted_cough_rate": 1.0
+    },
+    {
+      "label": "cough",
+      "source": "vocalsound",
+      "vocal_type": "cough",
+      "n": 309,
+      "predicted_cough_rate": 1.0
+    },
+    {
+      "label": "non_cough",
+      "source": "vocalsound",
+      "vocal_type": "laughter",
+      "n": 75,
+      "predicted_cough_rate": 0.813
+    },
+    {
+      "label": "non_cough",
+      "source": "vocalsound",
+      "vocal_type": "sigh",
+      "n": 71,
+      "predicted_cough_rate": 0.915
+    },
+    {
+      "label": "non_cough",
+      "source": "vocalsound",
+      "vocal_type": "sneeze",
+      "n": 63,
+      "predicted_cough_rate": 0.905
+    },
+    {
+      "label": "non_cough",
+      "source": "vocalsound",
+      "vocal_type": "sniff",
+      "n": 72,
+      "predicted_cough_rate": 0.736
+    },
+    {
+      "label": "non_cough",
+      "source": "vocalsound",
+      "vocal_type": "throatclearing",
+      "n": 64,
+      "predicted_cough_rate": 1.0
+    }
+  ]
+}
