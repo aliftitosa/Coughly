@@ -1,0 +1,85 @@
+{
+  "detector_min_recall": 0.9,
+  "comparison": {
+    "CoughDetection | old @ app 0.60": {
+      "n": 1733.0,
+      "threshold": 0.6,
+      "roc_auc": 0.906,
+      "pr_auc": 0.941,
+      "precision": 0.762,
+      "recall": 0.967,
+      "specificity": 0.482,
+      "balanced_accuracy": 0.725
+    },
+    "CoughDetection | old @ tuned": {
+      "n": 1733.0,
+      "threshold": 0.89,
+      "roc_auc": 0.906,
+      "pr_auc": 0.941,
+      "precision": 0.849,
+      "recall": 0.9,
+      "specificity": 0.726,
+      "balanced_accuracy": 0.813
+    },
+    "CoughDetection | new @ tuned": {
+      "n": 1733.0,
+      "threshold": 0.752,
+      "roc_auc": 0.98,
+      "pr_auc": 0.988,
+      "precision": 0.983,
+      "recall": 0.885,
+      "specificity": 0.973,
+      "balanced_accuracy": 0.929
+    },
+    "CoughDetection | new @ tuned, all val": {
+      "n": 4432.0,
+      "threshold": 0.752,
+      "roc_auc": 0.985,
+      "pr_auc": 0.985,
+      "precision": 0.97,
+      "recall": 0.9,
+      "specificity": 0.972,
+      "balanced_accuracy": 0.936
+    },
+    "CoughClassifier | old @ app 0.40": {
+      "n": 1705.0,
+      "threshold": 0.4,
+      "roc_auc": 0.557,
+      "pr_auc": 0.224,
+      "precision": 0.217,
+      "recall": 0.816,
+      "specificity": 0.275,
+      "balanced_accuracy": 0.545
+    },
+    "CoughClassifier | old @ tuned": {
+      "n": 1705.0,
+      "threshold": 0.442,
+      "roc_auc": 0.557,
+      "pr_auc": 0.224,
+      "precision": 0.226,
+      "recall": 0.748,
+      "specificity": 0.368,
+      "balanced_accuracy": 0.558
+    },
+    "CoughClassifier | new @ tuned": {
+      "n": 1705.0,
+      "threshold": 0.463,
+      "roc_auc": 0.572,
+      "pr_auc": 0.248,
+      "precision": 0.235,
+      "recall": 0.65,
+      "specificity": 0.48,
+      "balanced_accuracy": 0.565
+    },
+    "CoughClassifier | new @ tuned, all val": {
+      "n": 1922.0,
+      "threshold": 0.463,
+      "roc_auc": 0.58,
+      "pr_auc": 0.269,
+      "precision": 0.251,
+      "recall": 0.654,
+      "specificity": 0.483,
+      "balanced_accuracy": 0.569
+    }
+  }
+}

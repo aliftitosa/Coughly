@@ -1,0 +1,57 @@
+{
+  "self_vs_expert_agreement": 0.5742647058823529,
+  "expert_vs_expert_kappa": 0.0,
+  "expert_disagrees_overall": 0.42573529411764705,
+  "expert_disagrees_given_contradiction": 0.76,
+  "near_duplicate_pairs": 0,
+  "near_duplicate_pairs_cross_split": 0,
+  "flag_counts_by_split": {
+    "test": {
+      "flag_contradiction": 264,
+      "flag_expert_disagrees": 99,
+      "flag_poor_audio": 16,
+      "flag_too_quiet": 6,
+      "flag_clipped": 0,
+      "flag_duplicate": 0
+    },
+    "train": {
+      "flag_contradiction": 1166,
+      "flag_expert_disagrees": 477,
+      "flag_poor_audio": 80,
+      "flag_too_quiet": 36,
+      "flag_clipped": 1,
+      "flag_duplicate": 0
+    },
+    "val": {
+      "flag_contradiction": 259,
+      "flag_expert_disagrees": 102,
+      "flag_poor_audio": 20,
+      "flag_too_quiet": 10,
+      "flag_clipped": 0,
+      "flag_duplicate": 0
+    }
+  },
+  "hypothesis_test": [
+    {
+      "setup": "A \u00b7 self-label head \u2192 self labels (val, all)",
+      "n": 1922,
+      "roc_auc": 0.58,
+      "ci95_low": 0.549,
+      "ci95_high": 0.611
+    },
+    {
+      "setup": "A \u00b7 self-label head \u2192 expert labels (val, expert)",
+      "n": 232,
+      "roc_auc": 0.643,
+      "ci95_low": 0.562,
+      "ci95_high": 0.714
+    },
+    {
+      "setup": "B \u00b7 expert-label head \u2192 expert labels (val, expert)",
+      "n": 232,
+      "roc_auc": 0.633,
+      "ci95_low": 0.556,
+      "ci95_high": 0.709
+    }
+  ]
+}
