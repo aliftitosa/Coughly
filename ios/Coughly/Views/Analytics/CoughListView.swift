@@ -328,7 +328,7 @@ struct CoughEventRow: View {
                 
                 // ── Duration ──────────────────────────────────
 //                Text("\(max(1, Int(event.durationSeconds)))s")
-                Text(String(format: "%.1fs", event.durationSeconds))
+                Text(String(format: "%.1fs", event.recordingSeconds))   // matches the audio player
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -6,9 +6,9 @@ class AEDService {
     // MARK: - Configuration (tunable)
     // Durasi suara yang masuk akal untuk satu batuk (detik)
     private let minCoughDuration : Double = 0.15
-    // 06.6: continuous coughs > 1.5 s exist (1.8% of COUGHVID clips) and were dropped here.
-    // Keep up to 3 s; the detector still decides whether it is a cough.
-    private let maxCoughDuration : Double = 3.00
+    // Kept at 1.5 s. Raising it to 3 s (to catch the 1.8% of continuous coughs > 1.5 s,
+    // see 06.6) let speech phrases through and caused more false detections on device.
+    private let maxCoughDuration : Double = 1.50
     // Sedikit audio setelah batuk berhenti
     private let postPadding      : Double = 0.20
     // RMS threshold untuk onset batuk (lebih selektif dari VAD di recorder)
@@ -17,22 +17,31 @@ class AEDService {
     private let frameLength      : Int    = 512
     private let hopLength        : Int    = 256
     
-    // Event untuk recording & classifier (CoughClassifier window = 2 s)
+    // Classifier input (CoughClassifier window = 2 s), centred on the cough
     private let eventSeconds          : Double = 2.0
     // Jendela untuk detector (CoughDetection window = 4 s).
     // WAJIB audio asli penuh: zero-padding menurunkan specificity detector
     // (lihat ml/notebooks/05-evaluation/01_baseline_createml.ipynb).
     private let detectorWindowSeconds : Double = 4.0
     
-    // Buffer akumulasi antar chunk
-    private var rollingBuffer: [Float] = []
+    // Continuous audio (no gaps) + where it sits on the session timeline
+    private var rollingBuffer     : [Float] = []
+    private var bufferStartSample : Int     = 0     // absolute index of rollingBuffer[0]
+    private var bufferStartDate   : Date?           // wall-clock time of rollingBuffer[0]
     
-    /// (event 2 s untuk recorder & classifier, jendela 4 s untuk detector, timestamp)
-    var onCoughDetected: (([Float], [Float], Date) -> Void)?
+    var onCoughDetected: ((CoughCandidate) -> Void)?
     
     // MARK: - Process Audio Chunk
-    // Dipanggil dari AudioRecorderService tiap chunk yang lolos VAD
-    func process(samples: [Float], timestamp: Date) {
+    // Called with every consecutive 2 s chunk of the session timeline.
+    func process(samples: [Float], startSample: Int, startDate: Date) {
+        // A gap in the timeline (engine restart, interruption): start over, so no
+        // window ever stitches together audio from different moments.
+        if rollingBuffer.isEmpty || startSample != bufferStartSample + rollingBuffer.count {
+            if !rollingBuffer.isEmpty { print("↩️ AED: audio gap, buffer reset") }
+            rollingBuffer     = []
+            bufferStartSample = startSample
+            bufferStartDate   = startDate
+        }
         rollingBuffer.append(contentsOf: samples)
         
         let windowSamples = Int(sampleRate * detectorWindowSeconds)
@@ -40,7 +49,7 @@ class AEDService {
         
         // Tunggu sampai ada 4 detik audio asli, supaya jendela detector
         // tidak pernah perlu ditambal nol.
-        guard rollingBuffer.count >= windowSamples else { return }
+        guard rollingBuffer.count >= windowSamples, let startOfBuffer = bufferStartDate else { return }
         
         // Hanya segmen yang berakhir di audio BARU yang diproses.
         // Segmen di history sudah diproses di panggilan sebelumnya,
@@ -51,29 +60,32 @@ class AEDService {
         print("🔍 AED: \(segments.count) segmen baru")
         
         for segment in segments {
-            let eventEnd = min(
-                rollingBuffer.count,
-                segment.end + Int(postPadding * sampleRate)
-            )
-            let event          = window(endingAt: eventEnd, length: eventSamples)
-            let detectorWindow = window(endingAt: eventEnd, length: windowSamples)
-            
-            onCoughDetected?(event, detectorWindow, timestamp)
+            let detectorEnd = segment.end + Int(postPadding * sampleRate)
+            let centre      = (segment.start + segment.end) / 2
+            onCoughDetected?(CoughCandidate(
+                timestamp        : startOfBuffer.addingTimeInterval(Double(segment.start) / sampleRate),
+                startSample      : bufferStartSample + segment.start,
+                endSample        : bufferStartSample + segment.end,
+                detectorWindow   : window(endingAt: detectorEnd, length: windowSamples),
+                classifierWindow : window(endingAt: centre + eventSamples / 2, length: eventSamples)
+            ))
         }
         
         // Simpan history secukupnya untuk jendela detector berikutnya
         let keepSamples = windowSamples + Int(sampleRate * 0.5)
         if rollingBuffer.count > keepSamples {
-            rollingBuffer.removeFirst(rollingBuffer.count - keepSamples)
+            let drop = rollingBuffer.count - keepSamples
+            rollingBuffer.removeFirst(drop)
+            bufferStartSample += drop
+            bufferStartDate    = startOfBuffer.addingTimeInterval(Double(drop) / sampleRate)
         }
     }
     
-    /// Ambil `length` sampel yang berakhir di `end`.
-    /// Kalau terlalu dekat awal buffer, jendela digeser ke kanan:
-    /// tetap audio asli, tanpa nol.
+    /// `length` samples ending at `end`, shifted to stay inside the buffer:
+    /// always real audio, never zero-padded.
     private func window(endingAt end: Int, length: Int) -> [Float] {
-        let start = max(0, end - length)
-        let stop  = min(rollingBuffer.count, start + length)
+        let stop  = min(rollingBuffer.count, max(end, length))
+        let start = max(0, stop - length)
         return Array(rollingBuffer[start..<stop])
     }
     

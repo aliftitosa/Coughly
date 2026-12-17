@@ -22,7 +22,7 @@ final class CoughDetectorService: NSObject {
     
     private var activeObserver: CoughDetectorObserver?
     
-    var onCoughConfirmed      : (([Float], Date) -> Void)?
+    var onCoughConfirmed      : ((CoughCandidate) -> Void)?
     
     // MARK: - Init
     override init() {
@@ -55,11 +55,10 @@ final class CoughDetectorService: NSObject {
     }
     
     // MARK: - Detect
-    // MARK: - Detect
-    /// - Parameters:
-    ///   - window: tepat 4 s audio asli untuk model (tanpa zero-padding)
-    ///   - event:  2 s audio di sekitar batuk, diteruskan ke recorder & classifier
-    func detect(window: [Float], event: [Float], timestamp: Date) {
+    /// Runs CoughDetection on the candidate's 4 s window (real audio, no zero-padding)
+    /// and forwards the whole candidate when it is confirmed.
+    func detect(candidate: CoughCandidate) {
+        let window = candidate.detectorWindow
         
         guard request != nil else {
             print("❌ Request nil! Model tidak ter-load")
@@ -75,8 +74,7 @@ final class CoughDetectorService: NSObject {
         }
         
         let capturedWindow    = window
-        let capturedEvent     = event
-        let capturedTimestamp = timestamp
+        let capturedCandidate = candidate
         let callback          = self.onCoughConfirmed
         
         analysisQueue.async { [weak self] in
@@ -113,9 +111,8 @@ final class CoughDetectorService: NSObject {
                 
                 let observer = CoughDetectorObserver(threshold: self.threshold) {
                     DispatchQueue.main.async {
-                        print("✅ Cough confirmed! Forwarding \(capturedEvent.count) event samples")
-                        // Recorder & classifier menerima event 2 s, bukan jendela 4 s
-                        callback?(capturedEvent, capturedTimestamp)
+                        print("✅ Cough confirmed (\(String(format: "%.2f", capturedCandidate.durationSeconds)) s)")
+                        callback?(capturedCandidate)
                     }
                 }
                 

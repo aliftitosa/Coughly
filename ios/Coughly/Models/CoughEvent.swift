@@ -20,7 +20,8 @@ struct CoughEvent: Identifiable, Codable {
     let label: CoughLabel        // healthy / symptomatic
     let confidence: Float        // probabilitas dari model
     let audioFileName: String    // nama file di Documents/cough_segments
-    let durationSeconds: Double  // durasi batuk
+    let durationSeconds: Double  // the cough itself (onset → offset)
+    let recordingSeconds: Double // the saved clip (1 s before + cough + 1 s after)
 
     /// Path lengkap rekaman, disusun ulang tiap dipakai
     /// (folder app bisa pindah setelah install ulang / update).
@@ -34,7 +35,8 @@ struct CoughEvent: Identifiable, Codable {
         label           : CoughLabel,
         confidence      : Float,
         audioFileURL    : URL,
-        durationSeconds : Double
+        durationSeconds : Double,
+        recordingSeconds: Double? = nil
     ) {
         self.id              = id
         self.timestamp       = timestamp
@@ -42,12 +44,13 @@ struct CoughEvent: Identifiable, Codable {
         self.confidence      = confidence
         self.audioFileName   = audioFileURL.lastPathComponent
         self.durationSeconds = durationSeconds
+        self.recordingSeconds = recordingSeconds ?? durationSeconds
     }
 
     // MARK: - Codable
 
     private enum CodingKeys: String, CodingKey {
-        case id, timestamp, label, confidence, audioFileName, durationSeconds
+        case id, timestamp, label, confidence, audioFileName, durationSeconds, recordingSeconds
         case audioFileURL  // format lama (path absolut), hanya untuk dibaca
     }
 
@@ -58,6 +61,8 @@ struct CoughEvent: Identifiable, Codable {
         label           = try container.decode(CoughLabel.self, forKey: .label)
         confidence      = try container.decode(Float.self, forKey: .confidence)
         durationSeconds = try container.decode(Double.self, forKey: .durationSeconds)
+        // Older events stored only one duration (the clip length)
+        recordingSeconds = try container.decodeIfPresent(Double.self, forKey: .recordingSeconds) ?? durationSeconds
 
         if let fileName = try container.decodeIfPresent(String.self, forKey: .audioFileName) {
             audioFileName = fileName
@@ -75,5 +80,6 @@ struct CoughEvent: Identifiable, Codable {
         try container.encode(confidence, forKey: .confidence)
         try container.encode(audioFileName, forKey: .audioFileName)
         try container.encode(durationSeconds, forKey: .durationSeconds)
+        try container.encode(recordingSeconds, forKey: .recordingSeconds)
     }
 }

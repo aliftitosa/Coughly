@@ -30,6 +30,7 @@ class SleepSessionViewModel: ObservableObject {
     private struct PendingRecording {
         let url      : URL
         let duration : Double
+        let recordingSeconds : Double
     }
     private struct PendingClassification {
         let label      : CoughLabel
@@ -52,37 +53,31 @@ class SleepSessionViewModel: ObservableObject {
     private func setupPipeline() {
         
         // 1. AudioRecorderService → AEDService
-        recorderService.onAudioChunkReady = { [weak self] samples, timestamp in
+        recorderService.onAudioChunkReady = { [weak self] samples, startSample, startDate in
             guard let self else { return }
-            self.aedService.process(samples: samples, timestamp: timestamp)
+            self.aedService.process(samples: samples, startSample: startSample, startDate: startDate)
         }
         
         // 2. AEDService → CoughDetectorService
-        aedService.onCoughDetected = { [weak self] event, detectorWindow, timestamp in
+        aedService.onCoughDetected = { [weak self] candidate in
             guard let self else { return }
-            self.detectorService.detect(window: detectorWindow, event: event, timestamp: timestamp)
+            self.detectorService.detect(candidate: candidate)
         }
         
         // 3. CoughDetectorService → ClassifierService
-        detectorService.onCoughConfirmed = { [weak self] samples, timestamp in
+        detectorService.onCoughConfirmed = { [weak self] candidate in
             guard let self else { return }
             print("✅ Cough confirmed by detector!")
-
-            // Kalau recorder masih sibuk dengan batuk sebelumnya, batuk ini
-            // sudah ikut terekam di sana → jangan buat event terpisah.
-            let accepted = self.recorderService.startCoughRecording(
-                samples: samples,
-                timestamp: timestamp
-            )
-            guard accepted else { return }
-            
-            self.classifierService.classify(samples: samples, timestamp: timestamp)
+            // Recording [onset − 1 s, offset + 1 s] and classification run in parallel;
+            // both are matched back to this cough by its timestamp.
+            self.recorderService.requestRecording(for: candidate)
+            self.classifierService.classify(samples: candidate.classifierWindow, timestamp: candidate.timestamp)
         }
         
         // 4a. Recording selesai → simpan URL, coba finalize
-        recorderService.onCoughRecordingReady = { [weak self] audioURL, timestamp, duration in
+        recorderService.onCoughRecordingReady = { [weak self] audioURL, timestamp, duration, recordingSeconds in
             guard let self else { return }
-            self.pendingRecordings[timestamp] = PendingRecording(url: audioURL, duration: duration)
+            self.pendingRecordings[timestamp] = PendingRecording(url: audioURL, duration: duration, recordingSeconds: recordingSeconds)
             self.finalizeCoughEventIfReady(for: timestamp)
         }
         
@@ -115,7 +110,8 @@ class SleepSessionViewModel: ObservableObject {
             confidence : confidence,
             timestamp  : timestamp,
             audioURL   : recording.url,
-            duration   : recording.duration
+            duration   : recording.duration,
+            recordingSeconds: recording.recordingSeconds
         )
         coughStore?.add(event)
         

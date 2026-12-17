@@ -10,10 +10,6 @@ class AudioRecorderService: NSObject, ObservableObject {
     // made the app blind ~20% of the night.
     private let sampleRate      : Double       = 16000
     
-    // VAD threshold — kalau RMS di bawah ini, langsung skip (senyap)
-    // Nilai 0.01 = sangat pelan, naikkan kalau terlalu sensitif
-    private let vadThreshold    : Float        = 0.0015
-    
     private let preRollDuration: TimeInterval = 1
     private let postRollDuration: TimeInterval = 1
     
@@ -24,12 +20,31 @@ class AudioRecorderService: NSObject, ObservableObject {
     private var recordingSession = AVAudioSession.sharedInstance()
     private var sessionStartTime: Date?
     
-    private var audioHistory: [Float] = []
-    private var pendingCoughSamples: [Float]?
-    private var pendingCoughTimestamp: Date?
-    private var pendingPostRollSamples: Int = 0
+    // Continuous session timeline (16 kHz). Every sample has an absolute index, so a
+    // cough confirmed seconds later can still be cut out exactly: [onset − 1 s, offset + 1 s].
+    private let historySeconds     : Double  = 20
+    private var history            : [Float] = []
+    private var historyStartSample : Int     = 0      // absolute index of history[0]
+    private var totalSamples       : Int     = 0      // absolute index of the next sample
     
-    private var modelChunkBuffer: [Float] = []
+    private struct PendingClip {
+        let startSample  : Int
+        let endSample    : Int
+        let timestamp    : Date
+        let coughSeconds : Double
+    }
+    private struct ReadyClip {
+        let clip    : PendingClip
+        let samples : [Float]
+    }
+    private var pendingClips = [PendingClip]()
+    private let lock         = NSLock()               // audio thread vs main thread
+    private let fileQueue    = DispatchQueue(label: "com.coughly.recordings", qos: .utility)
+    
+    // Consecutive 2 s chunks of the same timeline, sent to the AED
+    private var modelChunkBuffer    : [Float] = []
+    private var modelChunkStart     : Int     = 0
+    private var modelChunkStartDate : Date    = Date()
     
     // Tambah property untuk expose actual format
     private(set) var actualFormat: AVAudioFormat?
@@ -40,9 +55,10 @@ class AudioRecorderService: NSObject, ObservableObject {
     @Published var isRecording  = false
     @Published var coughEvents  : [CoughEvent] = []
     
-    // Callback ke AEDService — hanya dipanggil kalau VAD detect ada suara
-    var onAudioChunkReady: (([Float], Date) -> Void)?
-    var onCoughRecordingReady: ((URL, Date, Double) -> Void)?
+    /// Every consecutive 2 s chunk: (samples, absolute start index, wall-clock start time)
+    var onAudioChunkReady: (([Float], Int, Date) -> Void)?
+    /// (recording URL, cough timestamp, cough duration, recording length), in seconds
+    var onCoughRecordingReady: ((URL, Date, Double, Double) -> Void)?
     
     // MARK: - Permission
     func requestPermission(completion: @escaping (Bool) -> Void) {
@@ -125,11 +141,14 @@ class AudioRecorderService: NSObject, ObservableObject {
         sessionStartTime = Date()
         isRecording      = true
         
-        // Reset buffer cough recording
-        audioHistory.removeAll(keepingCapacity: true)
-        pendingCoughSamples = nil
-        pendingCoughTimestamp = nil
-        pendingPostRollSamples = 0
+        // Reset the session timeline
+        lock.lock()
+        history.removeAll(keepingCapacity: true)
+        historyStartSample = 0
+        totalSamples       = 0
+        pendingClips.removeAll()
+        lock.unlock()
+        modelChunkBuffer.removeAll(keepingCapacity: true)
         
         // Engine jalan terus selama sesi (wajib supaya iOS tidak
         // men-suspend app saat layar terkunci).
@@ -170,55 +189,32 @@ class AudioRecorderService: NSObject, ObservableObject {
             // ✅ Resample dulu ke 16kHz sebelum VAD
             guard let samples = self.resampleTo16k(buffer) else { return }
             
-            self.audioHistory.append(contentsOf: samples)
-            self.processAudioForPostRoll(samples)
-            
-            let maxHistorySamples = Int((self.preRollDuration + 2.0) * self.sampleRate)
-            
-            if self.audioHistory.count > maxHistorySamples {
-                self.audioHistory.removeFirst(
-                    self.audioHistory.count - maxHistorySamples
-                )
-            }
-            
+            let now        = Date()
+            let firstIndex = self.appendToHistory(samples)
             
             // ====================================================
-            // MODEL CHUNK BUFFER
+            // MODEL CHUNKS: consecutive 2 s pieces of the timeline
             // ====================================================
-            
-            self.modelChunkBuffer.append(
-                contentsOf: samples
-            )
-            
-            let targetSamples = Int(
-                self.sampleRate * self.modelChunkDuration
-            )
-            
-            // Belum mencapai 2 detik
-            guard self.modelChunkBuffer.count >= targetSamples else {
-                return
+            if self.modelChunkBuffer.isEmpty {
+                self.modelChunkStart     = firstIndex
+                self.modelChunkStartDate = now.addingTimeInterval(-Double(samples.count) / self.sampleRate)
             }
+            self.modelChunkBuffer.append(contentsOf: samples)
             
-            // Ambil TEPAT 2 detik.
-            let modelSamples = Array(
-                self.modelChunkBuffer.prefix(targetSamples)
-            )
-            
-            // Hapus 2 detik yang sudah dikirim.
-            self.modelChunkBuffer.removeFirst(targetSamples)
-            
-            let rms = self.computeRMS(modelSamples)
-            
-            print("🎙️ Model chunk: \(String(format: "%.2f", Double(modelSamples.count) / self.sampleRate))s"
-            )
-            print("🎙️ RMS: \(String(format: "%.6f", rms)), threshold: \(self.vadThreshold)"
-            )
-            
-            guard rms >= self.vadThreshold else { return }
-            
-            let chunkTime = Date()
-            DispatchQueue.main.async {
-                self.onAudioChunkReady?(modelSamples, chunkTime)
+            let target = Int(self.sampleRate * self.modelChunkDuration)
+            while self.modelChunkBuffer.count >= target {
+                let chunk      = Array(self.modelChunkBuffer.prefix(target))
+                let chunkStart = self.modelChunkStart
+                let chunkDate  = self.modelChunkStartDate
+                self.modelChunkBuffer.removeFirst(target)
+                self.modelChunkStart     += target
+                self.modelChunkStartDate  = chunkDate.addingTimeInterval(self.modelChunkDuration)
+                
+                // Every chunk goes to the AED (no VAD gate): the AED needs an unbroken
+                // timeline, and its own RMS threshold already ignores silence.
+                DispatchQueue.main.async {
+                    self.onAudioChunkReady?(chunk, chunkStart, chunkDate)
+                }
             }
         }
         
@@ -318,129 +314,88 @@ class AudioRecorderService: NSObject, ObservableObject {
         
         modelChunkBuffer.removeAll(keepingCapacity: true)
         
-        // Bersihkan pending cough recording
-        pendingCoughSamples = nil
-        pendingCoughTimestamp = nil
-        pendingPostRollSamples = 0
-        
-        audioHistory.removeAll(keepingCapacity: true)
+        // Save coughs still waiting for their post-roll with the audio we have
+        lock.lock()
+        let remaining = takeReadyClips(final: true)
+        history.removeAll(keepingCapacity: true)
+        lock.unlock()
+        remaining.forEach(save)
         
         print("🛑 Session selesai. Total batuk: \(coughEvents.count)")
         return NightSummary(date: sessionStartTime ?? Date(), coughEvents: coughEvents)
     }
     
-    // MARK: - Start Cough Recording
-    /// - Returns: `false` kalau masih ada rekaman batuk lain yang sedang
-    ///   menunggu post-roll (batuk baru ini ikut terekam di sana).
-    @discardableResult
-    func startCoughRecording(samples: [Float], timestamp: Date) -> Bool {
-        
-        if pendingCoughSamples != nil {
-            print("⏭️ Cough detection diabaikan — recording sebelumnya masih berlangsung")
-            return false
-        }
-        
-        let preRollSamples = Int(
-            preRollDuration * sampleRate
-        )
-        
-        let preRoll: [Float]
-        let historyBeforeCough: [Float]
-        
-        
-        if audioHistory.count >= samples.count {
-            historyBeforeCough = Array(
-                audioHistory.dropLast(samples.count)
-            )
-        } else {
-            historyBeforeCough = audioHistory
-        }
-        
-        
-        if historyBeforeCough.count >= preRollSamples {
-            preRoll = Array(
-                historyBeforeCough.suffix(preRollSamples)
-            )
-        } else {
-            preRoll = historyBeforeCough
-        }
-        
-        pendingCoughSamples = preRoll + samples
-        pendingCoughTimestamp = timestamp
-        
-        pendingPostRollSamples = Int(
-            postRollDuration * sampleRate
-        )
-        
-        print("🎙️ Cough recording started")
-        print(
-            "   Pre-roll: \(String(format: "%.2f", Double(preRoll.count) / sampleRate))s"
-        )
-        print(
-            "   Cough samples: \(String(format: "%.2f", Double(samples.count) / sampleRate))s"
-        )
-        print(
-            "   Waiting post-roll: \(String(format: "%.2f", postRollDuration))s"
-        )
-        return true
+    // MARK: - Cough Recording
+    /// Save `[onset − 1 s, offset + 1 s]` of the timeline as soon as that audio exists.
+    /// Several coughs can wait at the same time; none is dropped for being "busy".
+    func requestRecording(for candidate: CoughCandidate) {
+        lock.lock()
+        pendingClips.append(PendingClip(
+            startSample  : candidate.startSample,
+            endSample    : candidate.endSample,
+            timestamp    : candidate.timestamp,
+            coughSeconds : candidate.durationSeconds
+        ))
+        let ready = takeReadyClips(final: false)
+        lock.unlock()
+        ready.forEach(save)
     }
     
-    // MARK: - Process Audio Post-Roll
+    // MARK: - Session Timeline
+    /// Called on the audio thread. Returns the absolute index of the first new sample.
+    private func appendToHistory(_ samples: [Float]) -> Int {
+        lock.lock()
+        let firstIndex = totalSamples
+        history.append(contentsOf: samples)
+        totalSamples += samples.count
+        
+        let maxSamples = Int(historySeconds * sampleRate)
+        if history.count > maxSamples {
+            let drop = history.count - maxSamples
+            history.removeFirst(drop)
+            historyStartSample += drop
+        }
+        let ready = takeReadyClips(final: false)
+        lock.unlock()
+        
+        ready.forEach(save)
+        return firstIndex
+    }
     
-    private func processAudioForPostRoll(_ samples: [Float]) {
+    /// Clips whose audio is complete (or everything left, when `final`). Call with `lock` held.
+    private func takeReadyClips(final: Bool) -> [ReadyClip] {
+        let preRoll  = Int(preRollDuration * sampleRate)
+        let postRoll = Int(postRollDuration * sampleRate)
+        var ready    = [ReadyClip]()
         
-        guard pendingCoughSamples != nil,
-              pendingCoughTimestamp != nil else {
-            return
-        }
-        
-        let remaining = pendingPostRollSamples
-        
-        if samples.count <= remaining {
+        pendingClips.removeAll { clip in
+            let wantedEnd = clip.endSample + postRoll
+            guard final || wantedEnd <= totalSamples else { return false }
             
-            pendingCoughSamples?.append(contentsOf: samples)
-            pendingPostRollSamples -= samples.count
-            
-        } else {
-            
-            let postRollPart = Array(
-                samples.prefix(remaining)
-            )
-            
-            pendingCoughSamples?.append(contentsOf: postRollPart)
-            pendingPostRollSamples = 0
+            let from = max(historyStartSample, clip.startSample - preRoll)
+            let to   = min(totalSamples, wantedEnd)
+            guard from < to else {
+                print("⚠️ Cough audio already left the \(Int(historySeconds)) s history, clip dropped")
+                return true
+            }
+            ready.append(ReadyClip(
+                clip    : clip,
+                samples : Array(history[(from - historyStartSample)..<(to - historyStartSample)])
+            ))
+            return true
         }
-        
-        // Post-roll 1.5 detik sudah lengkap
-        guard pendingPostRollSamples <= 0 else {
-            return
-        }
-        
-        guard let finalSamples = pendingCoughSamples,
-              let timestamp = pendingCoughTimestamp else {
-            return
-        }
-        
-        // Bersihkan pending state
-        pendingCoughSamples = nil
-        pendingCoughTimestamp = nil
-        pendingPostRollSamples = 0
-        
-        // Simpan recording final
-        let url = saveSegment(
-            finalSamples,
-            timestamp: timestamp
-        )
-        
-        let duration =
-        Double(finalSamples.count) / sampleRate
-        
-        print("✅ Final cough recording saved")
-        print("   Duration: \(String(format: "%.2f", duration))s")
-        print("   File: \(url.lastPathComponent)")
-        
-        DispatchQueue.main.async {
-            self.onCoughRecordingReady?(url, timestamp, duration)
+        return ready
+    }
+    
+    private func save(_ ready: ReadyClip) {
+        fileQueue.async { [weak self] in
+            guard let self else { return }
+            let url = self.saveSegment(ready.samples, timestamp: ready.clip.timestamp)
+            let recordingSeconds = Double(ready.samples.count) / self.sampleRate
+            print("✅ Cough clip saved: \(url.lastPathComponent), \(String(format: "%.2f", recordingSeconds)) s")
+            DispatchQueue.main.async {
+                self.onCoughRecordingReady?(url, ready.clip.timestamp, ready.clip.coughSeconds, recordingSeconds)
+            }
         }
     }
     
@@ -448,7 +403,7 @@ class AudioRecorderService: NSObject, ObservableObject {
     // MARK: - Save Segment
     // Dipanggil oleh AEDService saat konfirmasi batuk
     func saveSegment(_ samples: [Float], timestamp: Date) -> URL {
-        let fileName = "cough_\(Int(timestamp.timeIntervalSince1970)).wav"
+        let fileName = "cough_\(Int((timestamp.timeIntervalSince1970 * 1_000).rounded())).wav"
         let fileURL  = segmentsDir.appendingPathComponent(fileName)
         
         let format   = AVAudioFormat(

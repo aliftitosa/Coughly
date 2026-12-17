@@ -24,23 +24,18 @@ class AnalysisService {
         confidence : Float,
         timestamp  : Date,
         audioURL   : URL,
-        duration   : Double  // ← parameter ini kita abaikan
+        duration   : Double, // cough duration (onset → offset)
+        recordingSeconds: Double
     ) -> CoughEvent {
-        // ✅ Hitung dari file audio langsung, lebih akurat
-        let realDuration: Double
-        if let player = try? AVAudioPlayer(contentsOf: audioURL) {
-            realDuration = player.duration
-        } else {
-            realDuration = duration  // fallback ke parameter kalau file gagal dibaca
-        }
-        
+
         let event = CoughEvent(
             id              : UUID(),
             timestamp       : timestamp,
             label           : label,
             confidence      : confidence,
             audioFileURL    : audioURL,
-            durationSeconds : realDuration  // ← pakai yang asli
+            durationSeconds : duration,
+            recordingSeconds: recordingSeconds
         )
         sessionEvents.append(event)
         
