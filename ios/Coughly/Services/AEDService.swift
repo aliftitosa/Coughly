@@ -1,17 +1,25 @@
 import Foundation
 import Accelerate
 
+/// Acoustic event detection: finds short, loud sounds on the continuous session timeline
+/// and hands each one to the cough detector as a `CoughCandidate`.
 class AEDService {
     
     // MARK: - Configuration (tunable)
-    // Durasi suara yang masuk akal untuk satu batuk (detik)
+    // Duration of one sound that can be a cough (seconds)
     private let minCoughDuration : Double = 0.15
     // Kept at 1.5 s. Raising it to 3 s (to catch the 1.8% of continuous coughs > 1.5 s,
     // see 06.6) let speech phrases through and caused more false detections on device.
     private let maxCoughDuration : Double = 1.50
-    // Sedikit audio setelah batuk berhenti
-    private let postPadding      : Double = 0.20
-    // RMS threshold untuk onset batuk (lebih selektif dari VAD di recorder)
+    // A cough often has a short dip between its explosive and voiced phases. Sounds
+    // separated by less than this are one event (otherwise one cough = two events).
+    private let mergeGapSeconds  : Double = 0.30
+    // A candidate must be at least this loud relative to the loudest sound in its 4 s
+    // detector window (RMS ratio, ≈ −10 dB). The detector was trained on windows where the
+    // cough is the loudest part, so a quiet noise next to a cough would otherwise be
+    // "confirmed" because of the cough beside it.
+    private let dominanceRatio   : Float  = 0.30
+    // RMS threshold for an onset (more selective than silence)
     private let aedThreshold     : Float  = 0.010
     private let sampleRate       : Double = 16000
     private let frameLength      : Int    = 512
@@ -19,17 +27,24 @@ class AEDService {
     
     // Classifier input (CoughClassifier window = 2 s), centred on the cough
     private let eventSeconds          : Double = 2.0
-    // Jendela untuk detector (CoughDetection window = 4 s).
-    // WAJIB audio asli penuh: zero-padding menurunkan specificity detector
-    // (lihat ml/notebooks/05-evaluation/01_baseline_createml.ipynb).
+    // Detector input (CoughDetection window = 4 s), centred on the cough.
+    // Always real audio: zero-padding lowered detector specificity
+    // (ml/notebooks/05-evaluation/01_baseline_createml.ipynb).
     private let detectorWindowSeconds : Double = 4.0
     
     // Continuous audio (no gaps) + where it sits on the session timeline
     private var rollingBuffer     : [Float] = []
-    private var bufferStartSample : Int     = 0     // absolute index of rollingBuffer[0]
-    private var bufferStartDate   : Date?           // wall-clock time of rollingBuffer[0]
+    private var bufferStartSample : Int     = 0      // absolute index of rollingBuffer[0]
+    private var bufferStartDate   : Date?            // wall-clock time of rollingBuffer[0]
+    private var lastEmittedEnd    : Int     = .min   // absolute end of the last candidate sent
     
     var onCoughDetected: ((CoughCandidate) -> Void)?
+    
+    private struct Segment {
+        var start : Int     // index in rollingBuffer
+        var end   : Int
+        var peak  : Float   // loudest smoothed frame RMS inside the segment
+    }
     
     // MARK: - Process Audio Chunk
     // Called with every consecutive 2 s chunk of the session timeline.
@@ -46,32 +61,44 @@ class AEDService {
         
         let windowSamples = Int(sampleRate * detectorWindowSeconds)
         let eventSamples  = Int(sampleRate * eventSeconds)
+        let mergeGap      = Int(sampleRate * mergeGapSeconds)
         
-        // Tunggu sampai ada 4 detik audio asli, supaya jendela detector
-        // tidak pernah perlu ditambal nol.
+        // Wait for 4 s of real audio so the detector window never needs padding.
         guard rollingBuffer.count >= windowSamples, let startOfBuffer = bufferStartDate else { return }
         
-        // Hanya segmen yang berakhir di audio BARU yang diproses.
-        // Segmen di history sudah diproses di panggilan sebelumnya,
-        // jadi batuk yang sama tidak dikirim dua kali.
+        let frames        = smoothRMS(computeRMSFrames(rollingBuffer), windowSize: 3)
         let newAudioStart = rollingBuffer.count - samples.count
-        let segments = detectSegments(in: rollingBuffer).filter { $0.end > newAudioStart }
         
-        print("🔍 AED: \(segments.count) segmen baru")
+        // Only events that end in the NEW audio; older ones were handled in earlier calls.
+        let segments = mergeClose(detectSegments(frames), gap: mergeGap).filter { $0.end > newAudioStart }
         
         for segment in segments {
-            let detectorEnd = segment.end + Int(postPadding * sampleRate)
-            let centre      = (segment.start + segment.end) / 2
+            // Already part of the previous candidate (e.g. its second phase finished later)
+            guard bufferStartSample + segment.start >= lastEmittedEnd + mergeGap else { continue }
+            
+            let centre   = (segment.start + segment.end) / 2
+            let detector = bounds(endingAt: centre + windowSamples / 2, length: windowSamples)
+            
+            // Quieter sounds right before/after a cough are not candidates of their own
+            let windowPeak = peak(of: frames, samplesFrom: detector.start, to: detector.end)
+            guard segment.peak >= dominanceRatio * windowPeak else {
+                print("🔇 AED: skipped a quieter sound next to a louder one")
+                continue
+            }
+            
+            let classifier = bounds(endingAt: centre + eventSamples / 2, length: eventSamples)
+            lastEmittedEnd = bufferStartSample + segment.end
+            
             onCoughDetected?(CoughCandidate(
                 timestamp        : startOfBuffer.addingTimeInterval(Double(segment.start) / sampleRate),
                 startSample      : bufferStartSample + segment.start,
                 endSample        : bufferStartSample + segment.end,
-                detectorWindow   : window(endingAt: detectorEnd, length: windowSamples),
-                classifierWindow : window(endingAt: centre + eventSamples / 2, length: eventSamples)
+                detectorWindow   : Array(rollingBuffer[detector.start..<detector.end]),
+                classifierWindow : Array(rollingBuffer[classifier.start..<classifier.end])
             ))
         }
         
-        // Simpan history secukupnya untuk jendela detector berikutnya
+        // Keep just enough history for the next detector window
         let keepSamples = windowSamples + Int(sampleRate * 0.5)
         if rollingBuffer.count > keepSamples {
             let drop = rollingBuffer.count - keepSamples
@@ -81,73 +108,80 @@ class AEDService {
         }
     }
     
-    /// `length` samples ending at `end`, shifted to stay inside the buffer:
-    /// always real audio, never zero-padded.
-    private func window(endingAt end: Int, length: Int) -> [Float] {
-        let stop  = min(rollingBuffer.count, max(end, length))
-        let start = max(0, stop - length)
-        return Array(rollingBuffer[start..<stop])
-    }
-    
     // MARK: - Segment Detection
-    private func detectSegments(in samples: [Float]) -> [(start: Int, end: Int)] {
-        // Hitung RMS per frame — pakai vDSP untuk efisiensi CPU
-        let rmsFrames = computeRMSFrames(samples)
-        
-        // Smoothing ringan — rata-rata 3 frame
-        // Mengurangi false positive dari suara pendek (dengkuran, dsb)
-        let smoothed = smoothRMS(rmsFrames, windowSize: 3)
-        
-        // Deteksi onset & offset berdasarkan threshold
-        var segments : [(start: Int, end: Int)] = []
-        var onsetFrame: Int? = nil
+    private func detectSegments(_ smoothed: [Float]) -> [Segment] {
+        var segments   = [Segment]()
+        var onsetFrame : Int?
+        var segmentPeak: Float = 0
         
         for (i, rms) in smoothed.enumerated() {
-            if rms >= aedThreshold && onsetFrame == nil {
-                onsetFrame = i  // onset: mulai ada suara
-            } else if rms < aedThreshold, let onset = onsetFrame {
-                // Offset: suara berhenti
-                let startSample   = onset * hopLength
-                let endSample     = i * hopLength
-                let durationSec   = Double(endSample - startSample) / sampleRate
-                
-                // Filter berdasarkan durasi — batuk tidak terlalu pendek atau panjang
-                if durationSec >= minCoughDuration && durationSec <= maxCoughDuration {
-                    segments.append((start: startSample, end: endSample))
+            if rms >= aedThreshold {
+                if onsetFrame == nil { onsetFrame = i; segmentPeak = 0 }
+                segmentPeak = max(segmentPeak, rms)
+            } else if let onset = onsetFrame {
+                let start    = onset * hopLength
+                let end      = i * hopLength
+                let duration = Double(end - start) / sampleRate
+                if duration >= minCoughDuration && duration <= maxCoughDuration {
+                    segments.append(Segment(start: start, end: end, peak: segmentPeak))
                 }
                 onsetFrame = nil
             }
         }
-        
+        // A sound still going on at the end of the buffer is handled in the next call.
         return segments
+    }
+    
+    /// Sounds separated by a gap shorter than `gap` samples become one event.
+    private func mergeClose(_ segments: [Segment], gap: Int) -> [Segment] {
+        var merged = [Segment]()
+        for segment in segments {
+            if var last = merged.last, segment.start - last.end <= gap {
+                last.end  = segment.end
+                last.peak = max(last.peak, segment.peak)
+                merged[merged.count - 1] = last
+            } else {
+                merged.append(segment)
+            }
+        }
+        return merged
     }
     
     // MARK: - Helpers
     
-    // Hitung RMS per frame pakai vDSP — jauh lebih efisien dari loop manual
-    // vDSP adalah Apple's DSP library, dioptimasi untuk Apple Silicon
+    /// `length` samples ending at `end`, shifted to stay inside the buffer (always real audio).
+    private func bounds(endingAt end: Int, length: Int) -> (start: Int, end: Int) {
+        let stop = min(rollingBuffer.count, max(end, length))
+        return (max(0, stop - length), stop)
+    }
+    
+    /// Loudest smoothed frame RMS whose frame lies inside `[from, to)` samples.
+    private func peak(of frames: [Float], samplesFrom from: Int, to: Int) -> Float {
+        let first = max(0, from / hopLength)
+        let last  = min(frames.count - 1, (to - frameLength) / hopLength)
+        guard first <= last else { return 0 }
+        return frames[first...last].max() ?? 0
+    }
+    
+    // RMS per frame with vDSP (Accelerate)
     private func computeRMSFrames(_ samples: [Float]) -> [Float] {
         var frames: [Float] = []
         var i = 0
-        
         while i + frameLength <= samples.count {
-            let frame = Array(samples[i..<i + frameLength])
-            var rms   : Float = 0
-            // vDSP_rmsqv — hitung RMS dalam satu instruksi SIMD
-            // jauh lebih hemat CPU dari manual reduce
-            vDSP_rmsqv(frame, 1, &rms, vDSP_Length(frameLength))
+            var rms: Float = 0
+            samples.withUnsafeBufferPointer { pointer in
+                vDSP_rmsqv(pointer.baseAddress! + i, 1, &rms, vDSP_Length(frameLength))
+            }
             frames.append(rms)
             i += hopLength
         }
-        
         return frames
     }
     
-    // Smoothing sederhana — rata-rata sliding window
+    // Light smoothing: 3-frame moving average
     private func smoothRMS(_ frames: [Float], windowSize: Int) -> [Float] {
         guard frames.count >= windowSize else { return frames }
         var smoothed = [Float](repeating: 0, count: frames.count)
-        // vDSP_meanv untuk tiap window — lebih efisien dari manual loop
         for i in 0...(frames.count - windowSize) {
             vDSP_meanv(Array(frames[i..<i + windowSize]), 1, &smoothed[i], vDSP_Length(windowSize))
         }
@@ -155,8 +189,11 @@ class AEDService {
     }
     
     // MARK: - Reset
-    // Panggil saat session baru dimulai
+    // Call when a new session starts
     func reset() {
-        rollingBuffer = []
+        rollingBuffer     = []
+        bufferStartSample = 0
+        bufferStartDate   = nil
+        lastEmittedEnd    = .min
     }
 }
