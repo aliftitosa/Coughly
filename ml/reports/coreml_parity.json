@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "max_abs_diff": 1.5504091066542713e-16,
+    "n": 100,
+    "threshold": 0.752278867782981
+  },
+  "classifier": {
+    "max_abs_diff": 4.76837158203125e-07,
+    "decision_flips": 0,
+    "n": 200,
+    "threshold": 0.48412085091683366,
+    "precision": "FLOAT32"
+  }
+}
