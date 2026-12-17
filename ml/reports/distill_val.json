@@ -1,0 +1,68 @@
+{
+  "student_parameters_millions": 0.27,
+  "best_val_cosine_to_hear": 0.7014887928962708,
+  "epochs_run": 40,
+  "auc": {
+    "Apple": {
+      "val \u00b7 self (all)": 0.58,
+      "val \u00b7 self (audio-clean)": 0.586,
+      "val \u00b7 self (detector-confirmed)": 0.58,
+      "val \u00b7 expert": 0.643
+    },
+    "HeAR": {
+      "val \u00b7 self (all)": 0.67,
+      "val \u00b7 self (audio-clean)": 0.674,
+      "val \u00b7 self (detector-confirmed)": 0.668,
+      "val \u00b7 expert": 0.633
+    },
+    "Student": {
+      "val \u00b7 self (all)": 0.659,
+      "val \u00b7 self (audio-clean)": 0.664,
+      "val \u00b7 self (detector-confirmed)": 0.653,
+      "val \u00b7 expert": 0.646
+    }
+  },
+  "delta_student": {
+    "val \u00b7 self (all) | Student \u2212 Apple": {
+      "mean": 0.07802900536932716,
+      "ci95_low": 0.04574209689068317,
+      "ci95_high": 0.11047499557525907
+    },
+    "val \u00b7 self (all) | Student \u2212 HeAR": {
+      "mean": -0.011302546119387614,
+      "ci95_low": -0.033865113867230415,
+      "ci95_high": 0.01120691702248794
+    },
+    "val \u00b7 self (audio-clean) | Student \u2212 Apple": {
+      "mean": 0.07752757442976688,
+      "ci95_low": 0.04456333918962008,
+      "ci95_high": 0.11029635519943758
+    },
+    "val \u00b7 self (audio-clean) | Student \u2212 HeAR": {
+      "mean": -0.009661082504708101,
+      "ci95_low": -0.03301231456218486,
+      "ci95_high": 0.012688482126877336
+    },
+    "val \u00b7 self (detector-confirmed) | Student \u2212 Apple": {
+      "mean": 0.07276516240765926,
+      "ci95_low": 0.036850213009115465,
+      "ci95_high": 0.10936385248679084
+    },
+    "val \u00b7 self (detector-confirmed) | Student \u2212 HeAR": {
+      "mean": -0.015240465184653678,
+      "ci95_low": -0.03853186948469491,
+      "ci95_high": 0.0076919747144124926
+    },
+    "val \u00b7 expert | Student \u2212 Apple": {
+      "mean": 0.0037679635556517187,
+      "ci95_low": -0.08008097369037502,
+      "ci95_high": 0.08813776899679177
+    },
+    "val \u00b7 expert | Student \u2212 HeAR": {
+      "mean": 0.014121090069200686,
+      "ci95_low": -0.048377525885865025,
+      "ci95_high": 0.07673658878874119
+    }
+  },
+  "student_latency_ms_mac_cpu": 1.1179891601204872
+}
