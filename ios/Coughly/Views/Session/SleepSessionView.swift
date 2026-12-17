@@ -48,7 +48,7 @@ struct SleepSessionView: View {
                 if let latest = viewModel.latestCoughEvent {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(latest.label == .symptomatic ? .red : .green)
+                            .fill(latest.label == .symptomatic ? .red : latest.label == .unclassified ? .gray : .green)
                             .frame(width: 8, height: 8)
                         Text("Last: \(latest.label.displayName) (\(String(format: "%.0f%%", latest.confidence * 100)) confidence)")
                             .font(.caption)

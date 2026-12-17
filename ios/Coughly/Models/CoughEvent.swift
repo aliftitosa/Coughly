@@ -1,13 +1,15 @@
 import Foundation
 
 enum CoughLabel: String, Codable {
-    case healthy     = "healthy"      // ← harus sama persis dengan nama folder
-    case symptomatic = "symptomatic"  //   saat training di CreateML
-    
+    case healthy      = "healthy"
+    case symptomatic  = "symptomatic"
+    case unclassified = "unclassified"   // classifier missing or failed: still counted as a cough
+
     var displayName: String {
         switch self {
-        case .healthy     : return "Healthy"
-        case .symptomatic : return "Symptomatic"
+        case .healthy      : return "Healthy"
+        case .symptomatic  : return "Symptomatic"
+        case .unclassified : return "Unclassified"
         }
     }
 }

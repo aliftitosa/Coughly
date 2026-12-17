@@ -306,7 +306,7 @@ struct CoughEventRow: View {
                                 .font(.caption)
                                 .foregroundStyle(.red)
                         }
-                        Text(event.label == .symptomatic ? "Symptomatic Cough" : "Normal Cough")
+                        Text(event.label == .symptomatic ? "Symptomatic Cough" : event.label == .unclassified ? "Cough" : "Normal Cough")
                             .font(.subheadline.bold())
                             .foregroundStyle(event.label == .symptomatic ? .red : .primary)
                     }
