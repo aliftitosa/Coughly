@@ -1,0 +1,81 @@
+{
+  "C": 0.001,
+  "decision_rule": "primary \u0394AUC CI low > 0 on val\u00b7self(audio-clean) and mean \u0394AUC \u2265 0 on val\u00b7expert",
+  "auc": {
+    "V0 all train": {
+      "val \u00b7 self (all)": 0.5800307672165489,
+      "val \u00b7 self (audio-clean)": 0.5863502910569821,
+      "val \u00b7 expert": 0.6426944971537002
+    },
+    "V1 \u2212 bad audio": {
+      "val \u00b7 self (all)": 0.5826868944749934,
+      "val \u00b7 self (audio-clean)": 0.5888358736619677,
+      "val \u00b7 expert": 0.6401328273244782
+    },
+    "V2 \u2212 bad audio \u2212 contradictions": {
+      "val \u00b7 self (all)": 0.5833906127258445,
+      "val \u00b7 self (audio-clean)": 0.5891000091431513,
+      "val \u00b7 expert": 0.6388045540796964
+    },
+    "V3 \u2212 \u2026 \u2212 expert disagreements": {
+      "val \u00b7 self (all)": 0.5820650039277298,
+      "val \u00b7 self (audio-clean)": 0.5878622973691429,
+      "val \u00b7 expert": 0.6512333965844402
+    },
+    "V4 V2 + expert relabel": {
+      "val \u00b7 self (all)": 0.5831107619795758,
+      "val \u00b7 self (audio-clean)": 0.5878402860790443,
+      "val \u00b7 expert": 0.6517077798861479
+    }
+  },
+  "delta_vs_v0": {
+    "V0 all train": {},
+    "V1 \u2212 bad audio": {
+      "val \u00b7 self (all)": "+0.003 [-0.001, +0.007]",
+      "val \u00b7 self (audio-clean)": "+0.003 [-0.002, +0.006]",
+      "val \u00b7 expert": "-0.002 [-0.014, +0.008]"
+    },
+    "V2 \u2212 bad audio \u2212 contradictions": {
+      "val \u00b7 self (all)": "+0.003 [-0.002, +0.009]",
+      "val \u00b7 self (audio-clean)": "+0.003 [-0.003, +0.008]",
+      "val \u00b7 expert": "-0.004 [-0.019, +0.011]"
+    },
+    "V3 \u2212 \u2026 \u2212 expert disagreements": {
+      "val \u00b7 self (all)": "+0.002 [-0.005, +0.009]",
+      "val \u00b7 self (audio-clean)": "+0.002 [-0.005, +0.009]",
+      "val \u00b7 expert": "+0.009 [-0.011, +0.029]"
+    },
+    "V4 V2 + expert relabel": {
+      "val \u00b7 self (all)": "+0.003 [-0.008, +0.015]",
+      "val \u00b7 self (audio-clean)": "+0.002 [-0.010, +0.014]",
+      "val \u00b7 expert": "+0.010 [-0.021, +0.041]"
+    }
+  },
+  "decisions": [
+    {
+      "variant": "V1 \u2212 bad audio",
+      "primary_ci_low": -0.0018,
+      "guard_mean_delta": -0.0025,
+      "passes": false
+    },
+    {
+      "variant": "V2 \u2212 bad audio \u2212 contradictions",
+      "primary_ci_low": -0.0029,
+      "guard_mean_delta": -0.0039,
+      "passes": false
+    },
+    {
+      "variant": "V3 \u2212 \u2026 \u2212 expert disagreements",
+      "primary_ci_low": -0.0054,
+      "guard_mean_delta": 0.0088,
+      "passes": false
+    },
+    {
+      "variant": "V4 V2 + expert relabel",
+      "primary_ci_low": -0.0103,
+      "guard_mean_delta": 0.0095,
+      "passes": false
+    }
+  ],
+  "adopted": null
+}

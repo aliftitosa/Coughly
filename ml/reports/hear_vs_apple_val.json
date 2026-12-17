@@ -1,0 +1,65 @@
+{
+  "task": "CoughClassifier (healthy vs symptomatic), loudest 2 s window, same recipe as 06.4",
+  "hear_parameters_millions": 303,
+  "results": [
+    {
+      "model": "Apple feature print + LR",
+      "eval": "val \u00b7 self (all)",
+      "n": 1922,
+      "roc_auc": 0.5800307672165489,
+      "ci95": "[0.549, 0.611]"
+    },
+    {
+      "model": "Apple feature print + LR",
+      "eval": "val \u00b7 self (audio-clean)",
+      "n": 1893,
+      "roc_auc": 0.5863502910569821,
+      "ci95": "[0.554, 0.617]"
+    },
+    {
+      "model": "Apple feature print + LR",
+      "eval": "val \u00b7 expert",
+      "n": 232,
+      "roc_auc": 0.6426944971537002,
+      "ci95": "[0.562, 0.714]"
+    },
+    {
+      "model": "HeAR + LR",
+      "eval": "val \u00b7 self (all)",
+      "n": 1922,
+      "roc_auc": 0.6582105917779524,
+      "ci95": "[0.627, 0.687]"
+    },
+    {
+      "model": "HeAR + LR",
+      "eval": "val \u00b7 self (audio-clean)",
+      "n": 1893,
+      "roc_auc": 0.6622892418973055,
+      "ci95": "[0.633, 0.693]"
+    },
+    {
+      "model": "HeAR + LR",
+      "eval": "val \u00b7 expert",
+      "n": 232,
+      "roc_auc": 0.6468690702087286,
+      "ci95": "[0.567, 0.725]"
+    }
+  ],
+  "delta_hear_minus_apple": {
+    "val \u00b7 self (all)": {
+      "mean": 0.07744232906564989,
+      "ci95_low": 0.04520145029065068,
+      "ci95_high": 0.10932781734558161
+    },
+    "val \u00b7 self (audio-clean)": {
+      "mean": 0.07573063766083771,
+      "ci95_low": 0.04348908437061268,
+      "ci95_high": 0.10775553408167968
+    },
+    "val \u00b7 expert": {
+      "mean": 0.004238242096902483,
+      "ci95_low": -0.07248911930363544,
+      "ci95_high": 0.08828830177348145
+    }
+  }
+}

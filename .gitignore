@@ -72,3 +72,5 @@ ml/createml/
 # Local archive (backups, duplicates, unrelated files)
 # ================================
 _archive/
+
+ml/third_party/
