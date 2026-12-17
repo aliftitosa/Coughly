@@ -11,7 +11,8 @@ final class CoughDetectorService: NSObject {
     
     private let analysisQueue = DispatchQueue(label: "com.coughanalysis.detector", qos: .userInitiated)
     
-    private let threshold     : Double = 0.60
+    // Replaced in loadModel() by the threshold stored inside the model (06.2: recall ≥ 0.90)
+    private var threshold     : Double = 0.60
     private let format16k     = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
         sampleRate: 16000,
@@ -46,7 +47,8 @@ final class CoughDetectorService: NSObject {
             )
             
             request             = try SNClassifySoundRequest(mlModel: model!)
-            print("✅ CoughDetector loaded")
+            threshold = ModelMetadata.threshold(of: model!, fallback: threshold)
+            print("✅ CoughDetector loaded, threshold \(threshold)")
         } catch {
             print("❌ CoughDetector error: \(error)")
         }
