@@ -4,11 +4,10 @@ import Combine
 
 class AudioRecorderService: NSObject, ObservableObject {
     
-    // MARK: - Power Configuration
-    // Duty cycle: record 10 detik, pause 2.5 detik
-    // Trade-off: hemat daya vs continuous recording
-    private let recordDuration  : TimeInterval = 10.0
-    private let pauseDuration   : TimeInterval = 2.5
+    // MARK: - Configuration
+    // No duty cycle: the mic must stay on anyway (background audio), and the VAD +
+    // AED gates already keep the models idle during silence. A 10 s / 2.5 s cycle
+    // made the app blind ~20% of the night.
     private let sampleRate      : Double       = 16000
     
     // VAD threshold — kalau RMS di bawah ini, langsung skip (senyap)
@@ -23,9 +22,7 @@ class AudioRecorderService: NSObject, ObservableObject {
     // MARK: - Properties
     private var audioEngine     = AVAudioEngine()
     private var recordingSession = AVAudioSession.sharedInstance()
-    private var dutyCycleTimer  : Timer?
     private var sessionStartTime: Date?
-    private var isPaused        = false
     
     private var audioHistory: [Float] = []
     private var pendingCoughSamples: [Float]?
@@ -135,8 +132,7 @@ class AudioRecorderService: NSObject, ObservableObject {
         pendingPostRollSamples = 0
         
         // Engine jalan terus selama sesi (wajib supaya iOS tidak
-        // men-suspend app saat layar terkunci). Duty cycle hanya
-        // mengatur kapan sampel dikirim ke model.
+        // men-suspend app saat layar terkunci).
         addSessionObservers()
         do {
             try installTapAndStartEngine()
@@ -145,38 +141,9 @@ class AudioRecorderService: NSObject, ObservableObject {
             isRecording = false
             throw error
         }
-        startRecordingCycle()
         print("✅ Session dimulai: \(sessionStartTime!)")
         print("🎯 Model input chunk: \(modelChunkDuration)s")
         print("🎯 Target sample rate: \(sampleRate) Hz")
-    }
-    
-    // MARK: - Duty Cycle
-    // Mic & engine TIDAK dimatikan saat pause: kalau engine berhenti
-    // di background, iOS men-suspend app dan Timer tidak pernah jalan lagi.
-    // Yang dihemat adalah proses AED + model selama fase pause.
-    private func startRecordingCycle() {
-        guard isRecording else { return }
-        
-        // Fase record: sampel dikirim ke model
-        isPaused = false
-        
-        // Setelah recordDuration, masuk fase pause
-        dutyCycleTimer = Timer.scheduledTimer(
-            withTimeInterval: recordDuration,
-            repeats         : false
-        ) { [weak self] _ in
-            guard let self else { return }
-            self.isPaused = true
-            
-            // Setelah pauseDuration, record lagi
-            self.dutyCycleTimer = Timer.scheduledTimer(
-                withTimeInterval: self.pauseDuration,
-                repeats         : false
-            ) { [weak self] _ in
-                self?.startRecordingCycle()  // rekursif → cycle terus
-            }
-        }
     }
     
     // MARK: - Start Audio Engine
@@ -214,14 +181,6 @@ class AudioRecorderService: NSObject, ObservableObject {
                 )
             }
             
-            // Fase pause duty cycle: jangan kirim ke model.
-            // Buffer dibersihkan di thread audio ini supaya tidak race.
-            if self.isPaused {
-                if !self.modelChunkBuffer.isEmpty {
-                    self.modelChunkBuffer.removeAll(keepingCapacity: true)
-                }
-                return
-            }
             
             // ====================================================
             // MODEL CHUNK BUFFER
@@ -351,9 +310,6 @@ class AudioRecorderService: NSObject, ObservableObject {
     // MARK: - Stop Session
     func stopSession() -> NightSummary {
         removeSessionObservers()
-        dutyCycleTimer?.invalidate()
-        dutyCycleTimer = nil
-        isPaused = false
         audioEngine.inputNode.removeTap(onBus: 0)
         audioEngine.stop()
         

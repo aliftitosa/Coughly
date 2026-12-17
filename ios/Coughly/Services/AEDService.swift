@@ -6,7 +6,9 @@ class AEDService {
     // MARK: - Configuration (tunable)
     // Durasi suara yang masuk akal untuk satu batuk (detik)
     private let minCoughDuration : Double = 0.15
-    private let maxCoughDuration : Double = 1.50
+    // 06.6: continuous coughs > 1.5 s exist (1.8% of COUGHVID clips) and were dropped here.
+    // Keep up to 3 s; the detector still decides whether it is a cough.
+    private let maxCoughDuration : Double = 3.00
     // Sedikit audio setelah batuk berhenti
     private let postPadding      : Double = 0.20
     // RMS threshold untuk onset batuk (lebih selektif dari VAD di recorder)
